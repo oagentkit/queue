@@ -4,8 +4,8 @@ go 1.26.0
 
 require (
 	github.com/lib/pq v1.12.3
-	github.com/oekit/concurrency v0.51.0
-	github.com/oekit/logx v0.15.1
+	github.com/oekit/concurrency v0.52.0
+	github.com/oekit/logx v0.16.0
 	modernc.org/sqlite v1.64.0
 )
 
