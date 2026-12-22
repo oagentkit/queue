@@ -4,8 +4,8 @@ go 1.26.0
 
 require (
 	github.com/lib/pq v1.12.3
-	github.com/oekit/concurrency v0.52.0
-	github.com/oekit/logx v0.16.0
+	github.com/oekit/concurrency v0.54.0
+	github.com/oekit/logx v0.18.0
 	modernc.org/sqlite v1.64.0
 )
 
@@ -14,7 +14,7 @@ require (
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/ncruces/go-strftime v1.2.2 // indirect
-	github.com/oekit/pkg v0.85.0 // indirect
+	github.com/oekit/pkg v0.87.0 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	golang.org/x/sys v0.51.0 // indirect
 	modernc.org/libc v1.83.3 // indirect
