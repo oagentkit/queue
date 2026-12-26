@@ -3,6 +3,7 @@ package outbox
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"strings"
@@ -11,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	_ "modernc.org/sqlite" // 纯 Go SQLite 驱动（测试依赖，sqlqueue 同款）
+	sqlite "modernc.org/sqlite" // 纯 Go SQLite 驱动（测试依赖，sqlqueue 同款）
 )
 
 // testDBSeq 内存库 DSN 序号（每测独立：cleanup 关闭最后一条连接即销毁
@@ -41,6 +42,72 @@ func newTestQueue(t *testing.T, register func(*Queue)) *Queue {
 		t.Fatal(err)
 	}
 	return q
+}
+
+// hookDriver / hookConn 测试用包装驱动：在匹配的 Exec 成功后同步回调，
+// 把并发写入钉在「守卫 UPDATE 成功」与「重读 SELECT」之间的窗口里。
+type hookDriver struct {
+	base   driver.Driver
+	onExec func(ctx context.Context, conn driver.Conn, query string, args []driver.NamedValue) error
+}
+
+func (d *hookDriver) Open(name string) (driver.Conn, error) {
+	c, err := d.base.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	return &hookConn{Conn: c, onExec: d.onExec}, nil
+}
+
+type hookConn struct {
+	driver.Conn
+	onExec func(ctx context.Context, conn driver.Conn, query string, args []driver.NamedValue) error
+}
+
+func (c *hookConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	res, err := execOnConn(ctx, c.Conn, query, args)
+	if err != nil {
+		return res, err
+	}
+	if c.onExec != nil {
+		if err := c.onExec(ctx, c.Conn, query, args); err != nil {
+			return res, err
+		}
+	}
+	return res, nil
+}
+
+// execOnConn 在给定底层连接上执行一条写语句（优先 ExecerContext，
+// 否则退化到 Prepare + Exec）。
+func execOnConn(ctx context.Context, conn driver.Conn, query string, args []driver.NamedValue) (driver.Result, error) {
+	if ec, ok := conn.(driver.ExecerContext); ok {
+		return ec.ExecContext(ctx, query, args)
+	}
+	stmt, err := conn.Prepare(query)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = stmt.Close() }()
+	sec, ok := stmt.(driver.StmtExecContext)
+	if !ok {
+		return nil, errors.New("outbox 测试钩子：底层驱动不支持 StmtExecContext")
+	}
+	return sec.ExecContext(ctx, args)
+}
+
+// testDBHook 构造带 Exec 回调的 SQLite 内存库（单连接）。
+func testDBHook(t *testing.T, onExec func(context.Context, driver.Conn, string, []driver.NamedValue) error) *sql.DB {
+	t.Helper()
+	name := fmt.Sprintf("sqlite_hook_%d", testDBSeq.Add(1))
+	sql.Register(name, &hookDriver{base: &sqlite.Driver{}, onExec: onExec})
+	dsn := fmt.Sprintf("file:memdb_outbox_%d?mode=memory&cache=shared", testDBSeq.Add(1))
+	db, err := sql.Open(name, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = db.Close() })
+	return db
 }
 
 // nopHandler 空成功 handler。
@@ -298,6 +365,56 @@ func TestClaimNoDoubleClaim(t *testing.T) {
 	wg.Wait()
 	if len(claimed) != rows {
 		t.Fatalf("成功认领键数 = %d, want %d（重复或漏认领）", len(claimed), rows)
+	}
+}
+
+// TestClaimDueRereadTokenGuarded 回归（queue#185）：同键重入 UPSERT 落在
+// 「认领守卫 UPDATE 成功」与「重读 SELECT」之间时，重读必须按本次 token
+// 守卫——查不到本次认领就放弃 claim，不得把新意图的延迟载荷提前执行。
+func TestClaimDueRereadTokenGuarded(t *testing.T) {
+	ctx := context.Background()
+	var q *Queue
+	fired := false
+	db := testDBHook(t, func(ctx context.Context, conn driver.Conn, query string, _ []driver.NamedValue) error {
+		if fired || !strings.Contains(query, "SET status = 'running'") {
+			return nil
+		}
+		fired = true
+		// 模拟并发 Enqueue/Later：换 payload、回 pending、attempts=0、
+		// token=NULL、not_before=now+3600（与 upsertSQL 同语句）。
+		args := []driver.NamedValue{
+			{Ordinal: 1, Value: "push"},
+			{Ordinal: 2, Value: "k"},
+			{Ordinal: 3, Value: `"new-delayed"`},
+			{Ordinal: 4, Value: secs(time.Hour)},
+		}
+		_, err := execOnConn(ctx, conn, q.upsertSQL(), args)
+		return err
+	})
+	q = New(db, SQLite)
+	q.Register(Spec{Kind: "push", MaxAttempts: 3}, nopHandler)
+	if err := q.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Enqueue(ctx, "push", "k", "old"); err != nil {
+		t.Fatal(err)
+	}
+	row, ok, err := q.claimDue(ctx, "push", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fired {
+		t.Fatal("测试钩子未触发：认领守卫 UPDATE 未被执行")
+	}
+	if ok {
+		t.Fatalf("窗口内同键重入替换后应放弃本次 claim，实得 payload=%q attempts=%d token=%s", row.payload, row.attempts, row.token)
+	}
+	status, attempts, payload := rowOf(t, q, "push", "k")
+	if status != StatusPending || attempts != 0 || payload != `"new-delayed"` {
+		t.Fatalf("替换后的延迟行 = (%s,%d,%s), want (pending,0,\"new-delayed\")", status, attempts, payload)
+	}
+	if _, ok, err := q.claimDue(ctx, "push", 3); err != nil || ok {
+		t.Fatalf("延后的新载荷不应立即可认领: ok=%v err=%v", ok, err)
 	}
 }
 
