@@ -128,12 +128,14 @@ WHERE kind = %s AND dedup_key = %s AND status = '%s' AND not_before <= %s`,
 	return qSQL
 }
 
-// claimRereadSQL 认领命中后的立即重读（sqlqueue#98 同款纪律）：payload/
-// attempts 取守卫 UPDATE 之后的库内真值——窗口内的同键重入替换（attempts
-// 清零、载荷换新）如实反映，返回值不依赖 SELECT 快照的窗口假设。
+// claimRereadSQL 认领命中后的立即重读（token 守卫，queue#185）：只有仍属
+// 本次认领的行（status='running' AND claim_token=?）才返回 payload/
+// attempts。窗口内的同键重入替换会清空 claim_token、把行置回 pending，
+// 此时查无行——本次 claim 必须放弃，不能把新意图当作旧认领的载荷提前
+// 执行。
 func (q *Queue) claimRereadSQL() string {
-	qSQL := fmt.Sprintf(`SELECT payload, attempts FROM %s WHERE kind = %s AND dedup_key = %s`,
-		q.table, q.ph(1), q.ph(2))
+	qSQL := fmt.Sprintf(`SELECT payload, attempts FROM %s WHERE kind = %s AND dedup_key = %s AND status = '%s' AND claim_token = %s`,
+		q.table, q.ph(1), q.ph(2), StatusRunning, q.ph(3))
 	return qSQL
 }
 
@@ -206,7 +208,8 @@ func (q *Queue) upsertRow(ctx context.Context, kind, key, payload string, delay 
 }
 
 // claimRow 一次认领的完整凭据。payload/attempts 是守卫 UPDATE 命中后立即
-// 重读的库内真值；token 是本次认领的随机凭据，清账/退避/延后全按它守卫。
+// 按 token 守卫重读的库内真值；token 是本次认领的随机凭据，清账/退避/
+// 延后全按它守卫。
 type claimRow struct {
 	kind     string
 	key      string
@@ -243,10 +246,11 @@ func (q *Queue) claimDue(ctx context.Context, kind string, maxAttempts int) (*cl
 		reread := q.claimRereadSQL()
 		var payload string
 		var attempts int
-		if err := q.db.QueryRowContext(ctx, reread, kind, key).Scan(&payload, &attempts); err != nil {
+		if err := q.db.QueryRowContext(ctx, reread, kind, key, token).Scan(&payload, &attempts); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
-				// 理论不可达（清账只属于本次 token），防御：视作本轮无行
-				return nil, false, nil
+				// 本次认领已被窗口内的同键重入替换/回收（token 不再匹配）：
+				// 放弃本次 claim，换下一候选——新意图按自己的 not_before 重投。
+				continue
 			}
 			return nil, false, err
 		}
