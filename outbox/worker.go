@@ -137,6 +137,9 @@ func (q *Queue) drain(ctx context.Context, spec Spec, h Handler, sem chan struct
 // （recover 后走退避重投——handler 崩溃打死 sweep 循环会让整个 kind 停摆，
 // 比重投严重得多）。记账语句用 WithoutCancel：ctx 取消（关停）不打断
 // 已执行副作用的记账，否则行卡 running 只能等 stale 兜底。
+//
+// Run ctx 取消导致的在途失败（handler 返回 ctx.Err()）视作停机而非业务失败：
+// 行释放回 pending、不消耗 MaxAttempts、不进死信（queue#186）。
 func (q *Queue) handleRow(ctx context.Context, spec Spec, h Handler, row *claimRow) {
 	bookCtx := context.WithoutCancel(ctx)
 	err := func() (err error) {
@@ -157,6 +160,14 @@ func (q *Queue) handleRow(ctx context.Context, spec Spec, h Handler, row *claimR
 		d := deferOf(err)
 		if _, err := q.deferClaimed(bookCtx, row.kind, row.key, row.token, d); err != nil {
 			q.log.Error("agentkit.outbox.defer_failed",
+				"kind", row.kind, "key", row.key, logx.ErrKey, err.Error())
+		}
+	case isShutdownCancel(ctx, err):
+		// Run ctx 取消/停机：在途 handler 返回的是基础设施停机信号，不是业务
+		// 失败——不消耗 MaxAttempts、不进死信，释放回 pending 交下一实例认领
+		// （queue#186）。deferClaimed 只推 not_before=now、不动 attempts。
+		if _, err := q.deferClaimed(bookCtx, row.kind, row.key, row.token, 0); err != nil {
+			q.log.Error("agentkit.outbox.release_failed",
 				"kind", row.kind, "key", row.key, logx.ErrKey, err.Error())
 		}
 	default:
@@ -180,6 +191,16 @@ func (q *Queue) handleRow(ctx context.Context, spec Spec, h Handler, row *claimR
 				"kind", row.kind, "key", row.key, "attempts", next)
 		}
 	}
+}
+
+// isShutdownCancel 判定 handler 错误是否只是 Run ctx 的停机信号（父级取消/
+// 超时），而非业务失败：Run ctx 已结束且错误就是同一个 ctx 错误（含 wrap）。
+// handler 自有 deadline/cancel 而 Run ctx 未取消时仍按业务失败处理（queue#186）。
+func isShutdownCancel(ctx context.Context, err error) bool {
+	if ctx.Err() == nil {
+		return false
+	}
+	return errors.Is(err, ctx.Err())
 }
 
 // isDefer / deferOf 判定并提取延后信号（errors.As 通道，wrap 传递不丢）。
