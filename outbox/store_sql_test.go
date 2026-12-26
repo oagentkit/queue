@@ -83,8 +83,9 @@ func TestClaimSQLDialectMatrix(t *testing.T) {
 			t.Errorf("PG 守卫缺 %q:\n%s", frag, guard)
 		}
 	}
-	if reread := pg.claimRereadSQL(); !strings.Contains(reread, "SELECT payload, attempts") {
-		t.Errorf("PG 重读缺载荷列:\n%s", reread)
+	if reread := pg.claimRereadSQL(); !strings.Contains(reread, "SELECT payload, attempts") ||
+		!strings.Contains(reread, "status = 'running' AND claim_token = $3") {
+		t.Errorf("PG 重读缺载荷列或 token 守卫:\n%s", reread)
 	}
 
 	my := dialectQueue(MySQL, "")
@@ -97,6 +98,9 @@ func TestClaimSQLDialectMatrix(t *testing.T) {
 	}
 	if g := lt.claimGuardSQL(); strings.Contains(g, "$1") {
 		t.Errorf("SQLite 守卫混入 PG 占位符:\n%s", g)
+	}
+	if r := lt.claimRereadSQL(); !strings.Contains(r, "status = 'running' AND claim_token = ?") || strings.Contains(r, "$") {
+		t.Errorf("SQLite 重读应带 token 守卫且用 ? 占位:\n%s", r)
 	}
 }
 
