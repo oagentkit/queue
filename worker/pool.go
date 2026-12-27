@@ -458,6 +458,11 @@ func (p *Pool) Close(ctx context.Context) error {
 					"action", "worker 未在硬取消后退出（Run 不理会 ctx？），本 Pool 已标记 stopped，这些 goroutine 仍在运行")
 			}
 		}
+		// 干净排空路径同样取消 runCtx（oagentkit/queue#193）：此前 cancelRun
+		// 只存在于「排空超时→硬取消」分支，正常停机后 runCtx 永不取消——宿主
+		// 父级上残留悬挂的 context watcher / children 登记随 Pool 生命周期累积。
+		// 此处 worker 已全部退出（done 关闭）或已硬取消，幂等调用无副作用。
+		cancelRun()
 		// 心跳最后停：排空窗口内（含硬取消后的收尾）在途任务仍需续期，
 		// 提前停会让对端按 StaleRunningAfter 复位仍在执行的任务造成双跑
 		cancelHB()
