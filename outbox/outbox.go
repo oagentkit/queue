@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
 	"sync"
 	"time"
@@ -212,10 +213,25 @@ func (q *Queue) WithPollInterval(d time.Duration) *Queue {
 // ("oagentkit-queue")。认领/清账失败走 Error——账没记上 = 行卡在 running
 // 等 stale 兜底，静默会变成「为什么死信数字对不上」。
 func (q *Queue) WithLogger(log logx.Logger) *Queue {
-	if log != nil {
+	if !isNilLogger(log) {
 		q.log = log
 	}
 	return q
+}
+
+// isNilLogger 报告注入 logger 是否为 nil 或 typed-nil（接口非 nil、持有 nil
+// 指针）：只判 `!= nil` 会把 typed-nil 当已注入，随后 janitor/handleRow 的
+// 日志调用在 nil 接收者上解引用 panic（同仓 worker/nil.go 同判据，queue#200）。
+func isNilLogger(l logx.Logger) bool {
+	if l == nil {
+		return true
+	}
+	rv := reflect.ValueOf(l)
+	switch rv.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Interface, reflect.Func:
+		return rv.IsNil()
+	}
+	return false
 }
 
 // Register 装配一个 kind 的规格与处理器（Run 前完成；Run 之后注册 panic）。
