@@ -158,7 +158,7 @@ func WithOnLost(f func()) LeaderOption { return func(e *LeaderElector) { e.onLos
 // WithLeaderLogger 日志（nil 安全，缺省静默）。
 func WithLeaderLogger(log logx.Logger) LeaderOption {
 	return func(e *LeaderElector) {
-		if log != nil {
+		if !isNilLogger(log) {
 			e.log = log
 		}
 	}
@@ -176,8 +176,8 @@ func NewLeaderElector(store LeaseStore, key, holder string, ttl, interval time.D
 	// nil LeaseStore 会在首个 tick 对 nil 接口调方法——panic 落在后台竞选
 	// goroutine（Start 拉起），进程直接被炸，调用方毫无拦截机会。装配期
 	// （配置驱动的 store 条件构造）最容易产出 nil，拦截点必须在构造函数。
-	if store == nil {
-		panic("worker: NewLeaderElector store 不能为 nil——nil LeaseStore 的方法调用会在后台竞选 goroutine 里 panic（oagentkit/queue#27 同型：进程直接被炸，调用方毫无拦截机会），必须在构造期拦截")
+	if isNilValue(store) {
+		panic("worker: NewLeaderElector store 不能为 nil 或 typed-nil——LeaseStore 的方法调用会在后台竞选 goroutine 里 panic（oagentkit/queue#27 同型：进程直接被炸，调用方毫无拦截机会），必须在构造期拦截")
 	}
 	if ttl <= 0 {
 		panic(fmt.Sprintf("worker: NewLeaderElector ttl 必须 > 0（得到 %v）——非正 ttl 让「失联后 ≤ttl 换主」承诺失效", ttl))
