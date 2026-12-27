@@ -16,8 +16,8 @@ github.com/oekit/concurrency v0.55.3 h1:L8wVLJAo1s0OSlj/ocETKt/F1f/umHQfIsfe/+DH
 github.com/oekit/concurrency v0.55.3/go.mod h1:ewKv8uYnVbWAbtGxb6Dgm6EZ5QTpE7EOix9D++e+RkQ=
 github.com/oekit/logx v0.19.2 h1:oVMQYEq8J2qxj469Eg5Xc6NXxRJGYiIHhJkrFgJkDrQ=
 github.com/oekit/logx v0.19.2/go.mod h1:aIxiaegg9jzyvXhGXNcjq7ljAdVC2ERUCHqGN+thui0=
-github.com/oekit/pkg v0.93.0 h1:ZbsecgBFhJZmsijvmtMC1UESpHrZCnkdU1XqDhpHZoI=
-github.com/oekit/pkg v0.93.0/go.mod h1:Cr6sJpBX2a0gAIgLa32+NY69h/UZtuN6L1ZdXtP9upo=
+github.com/oekit/pkg v0.93.1 h1:dTX9cJYFAJ79j+qTpLWOumlRjg8CSmAgkMdHcPT/8Yg=
+github.com/oekit/pkg v0.93.1/go.mod h1:Cr6sJpBX2a0gAIgLa32+NY69h/UZtuN6L1ZdXtP9upo=
 github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec h1:W09IVJc94icq4NjY3clb7Lk8O1qJ8BdBEF8z0ibU0rE=
 github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec/go.mod h1:qqbHyh8v60DhA7CoWK5oRCqLrMHRGoxYCSS9EjAz6Eo=
 golang.org/x/mod v0.42.0 h1:ICeL3t2L30ljSPHHxDnR4fqVcBt/zR2zJAb9juavmQg=
