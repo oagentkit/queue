@@ -160,6 +160,60 @@ func TestRunTrackedDeregistersOnPanic(t *testing.T) {
 	}
 }
 
+// TestRunTrackedOverlappingSameTaskKeepsHeartbeat 同一 taskID 在进程内重叠
+// 执行时，先退出者不得把仍在运行的执行体的续期登记抹掉（oagentkit/queue#208）。
+// 旧实现 map[string]struct{} 先退出即 delete，仍在跑的执行体从此被
+// TouchHeartbeatsFor 饿死，心跳/租约冻结后遭 stale 复位循环。
+func TestRunTrackedOverlappingSameTaskKeepsHeartbeat(t *testing.T) {
+	q := &scopedQueue{}
+	firstInRun := make(chan struct{})
+	secondInRun := make(chan struct{})
+	releaseSecond := make(chan struct{})
+	var calls atomic.Int32
+	p := newScopedPool(q, func(context.Context, string) error {
+		if calls.Add(1) == 1 {
+			close(firstInRun)
+			<-secondInRun // 等第二个执行体进入 Run，保证两者重叠
+			return nil
+		}
+		close(secondInRun)
+		<-releaseSecond
+		return nil
+	})
+
+	firstExit := make(chan struct{})
+	go func() {
+		p.runTracked(context.Background(), 0, "task-dup")
+		close(firstExit)
+	}()
+	<-firstInRun
+
+	secondExit := make(chan struct{})
+	go func() {
+		p.runTracked(context.Background(), 0, "task-dup")
+		close(secondExit)
+	}()
+	<-firstExit // 先启动的执行体先退出
+
+	if got := p.inflightSnapshot(); len(got) != 1 || got[0] != "task-dup" {
+		t.Fatalf("先退出者不得把仍在运行的执行体移出续期集: %v", got)
+	}
+	before := q.setCount()
+	p.heartbeat()
+	if after := q.setCount(); after != before+1 {
+		t.Fatalf("第二次执行体在跑期间必须继续续期: 调用次数 %d → %d", before, after)
+	}
+	if got := q.lastSet(t); len(got) != 1 || got[0] != "task-dup" {
+		t.Fatalf("续期集 = %v, want [task-dup]", got)
+	}
+
+	close(releaseSecond)
+	<-secondExit
+	if got := p.inflightSnapshot(); len(got) != 0 {
+		t.Fatalf("全部执行体退出后任务必须移出续期集: %v", got)
+	}
+}
+
 // TestPoolHeartbeatDuringRunAndAfter 端到端：真跑 Pool，用阻塞 Run 把任务
 // 钉在飞状态，验证心跳续的是它；放开后心跳不再续它。
 func TestPoolHeartbeatDuringRunAndAfter(t *testing.T) {
