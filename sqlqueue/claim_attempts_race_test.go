@@ -78,7 +78,9 @@ func TestClaimAttemptsMatchesPersistedValueUnderResetRace(t *testing.T) {
 					return
 				default:
 				}
-				_, _ = s.ResetRunningToPending(ctx, 0)
+				// staleAfter 必须为正（queue#204）；本测试把心跳回拨了 3600s，
+				// 1s 阈值同样保证每次复位都命中。
+				_, _ = s.ResetRunningToPending(ctx, time.Second)
 			}
 		})
 	}

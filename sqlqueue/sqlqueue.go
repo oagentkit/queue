@@ -50,6 +50,14 @@ const claimRetries = 8
 // SQLite 原样放行，没有一种会指出「你的 taskID 太长了」。
 var ErrTaskIDTooLong = errors.New("sqlqueue: taskID 超长（上限 64 字符）")
 
+// ErrInvalidStaleAfter ResetRunningToPending 的 staleAfter 非正值（oagentkit/queue#204）。
+//
+// 失联判据是 `heartbeat_at < now - staleAfter`：负值/0 时谓词恒真，把心跳刚写的
+// running 行也全部复位回 pending，另一副本立即重领——原 worker 仍在执行，同一条
+// 任务双跑且无故障前提、无告警。Store 是文档明示的可独立驱动面（绕过 worker.Pool
+// 的构造期 HeartbeatInterval>=StaleAfter 闸门），故闸门必须落在 Store 方法本身上。
+var ErrInvalidStaleAfter = errors.New("sqlqueue: staleAfter 必须为正（负值/0 让失联判据恒真，会把心跳新鲜的在跑任务全部复位重派）")
+
 // tableIdentRe 表名安全白名单（防拼接注入，sqllease/pglease 同款）。
 var tableIdentRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
@@ -315,6 +323,10 @@ WHERE runner_id = %s AND status = 'running' AND task_id IN (%s)`,
 // ResetRunningToPending 重置心跳已死的 running 任务（返回处理条数：回 pending
 // 与进死信的行都计入）。失联判定走 DB 时钟（heartbeat_at < now - staleAfter）。
 //
+// staleAfter 必须为正（oagentkit/queue#204）：<=0 时失联判据恒真，全部在跑任务
+// 会被复位重派——原 worker 仍在执行，at-least-once 退化成系统性双跑。非正值在
+// 触库前返回 ErrInvalidStaleAfter（0 条、无 SQL）。该值还应远大于单任务执行时长
+// 上限（worker.Pool 的 StaleAfter 文档同款约束）。
 // 重试上限（WithMaxAttempts，oagentkit/queue#70；判据按真实执行次数折算，
 // oagentkit/queue#86）：设了上限（n>0）时，已执行满 n 次的失联行不再回
 // pending，而是置入**终态** dead_letter——毒任务在有限轮内退出「复位→重领→
@@ -331,6 +343,9 @@ WHERE runner_id = %s AND status = 'running' AND task_id IN (%s)`,
 // attempts 两种落点都 +1（计数口径不变）；dead_letter 行的归属照常清空，
 // 计数随最后一次复位定格（= 2n），后续 claim/reset 不再碰它。
 func (s *Store) ResetRunningToPending(ctx context.Context, staleAfter time.Duration) (int64, error) {
+	if staleAfter <= 0 {
+		return 0, fmt.Errorf("%w: 实得 %v", ErrInvalidStaleAfter, staleAfter)
+	}
 	var q string
 	var args []any
 	if s.maxAttempts > 0 {
