@@ -2,6 +2,37 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.13.7] — 2026-12-28
+
+### 修复(sqlqueue)：ResetRunningToPending 校验 staleAfter 必须为正
+
+staleAfter 为负值或 0 时失联判据 heartbeat_at < now - staleAfter 恒真，
+心跳新鲜的在跑任务也会被全部复位回 pending，另一副本立即重领——原 worker
+仍在执行，同一条任务双跑且无故障前提、无告警（oagentkit/queue#204）。
+- 新增哨兵 ErrInvalidStaleAfter；入口 staleAfter <= 0 在触库前直接返回，
+  与同文件既有 hygiene（WithMaxAttempts 钳制、Enqueue 长度护栏）同款
+- ResetRunningToPending godoc 补「必须为正且远大于单任务执行时长上限」
+- 新增 issue204_test.go：非正值返回哨兵且行不被改动；正阈值对照语义不变
+- claim_attempts_race_test.go 的压测复位改用 time.Second（该测试把心跳
+  回拨 3600s，语义不变）
+Closes #204
+
+- 杂务(deps)：依赖地板追到最新——github.com/oekit/logx v0.20.0
+
+| 依赖 | 现地板 | 抬到 |
+|---|---|---|
+| `github.com/oekit/logx` | `v0.19.3` | `v0.20.0` |
+## 为什么
+矩阵的**发版时刻地板时效**门禁（`verify_tag_floor --ref HEAD`）要求：各仓 HEAD
+（= 下次发版会发出去的内容）的依赖地板，相对那一刻的依赖最新版本，不能已落后。
+oekit 基座与矩阵模块都在高频发版 ⇒ 地板是**跑步机**，落后一格就会判红。
+## 兼容性实测
+本工具在提交前跑完 `go build` / `go vet` / `go test -race -count=1 ./...`（全绿才提交）
+与 `go mod tidy -diff`（无漂移）⇒ 改动**只影响依赖版本**，零行为差异。
+只改 `go.mod` / `go.sum` ⇒ 不需要 CHANGELOG **条目**（版本段由发版的 `prewrite` 生成；本仓已有待发版段时，同 PR 会把它重刷到含本次提交——见 PR 正文「待发版段」一节）。
+无站点生成物（该仓不需要）
+
+
 ## [v0.13.6] — 2026-12-28
 
 ### 修复(outbox)：WithLogger 用 isNilLogger 拦截 typed-nil logger——与 worker 同判据忽略（#200）
