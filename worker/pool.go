@@ -171,8 +171,8 @@ type Pool struct {
 	// Start 之后不得再改。
 	StaleAfter time.Duration
 
-	inflightMu sync.Mutex          // 保护 inflight
-	inflight   map[string]struct{} // 本进程正在执行的任务（心跳续期集，见 ScopedHeartbeater）
+	inflightMu sync.Mutex     // 保护 inflight
+	inflight   map[string]int // 本进程正在执行的任务 → 在飞执行体引用计数（心跳续期集，见 ScopedHeartbeater）
 	// liveWorkers 尚未退出的 worker goroutine 数（atomic）。只在停机超时
 	// 分支里被读——「还有几个没退出」是那条 Warn 唯一能给出的硬信息。
 	liveWorkers atomic.Int32
@@ -252,7 +252,7 @@ func (p *Pool) Start(ctx context.Context) {
 	p.done = make(chan struct{})
 	p.hbDone = make(chan struct{})
 	p.inflightMu.Lock()
-	p.inflight = make(map[string]struct{}, p.N)
+	p.inflight = make(map[string]int, p.N)
 	p.inflightMu.Unlock()
 	p.liveWorkers.Store(int32(p.N))
 	var wg sync.WaitGroup
@@ -319,20 +319,29 @@ func (p *Pool) heartbeat() {
 }
 
 // trackStart 把任务登记进续期集（claim 成功后、Run 之前调用）。
+//
+// 引用计数而非集合：同一 taskID 可能在本进程内重叠执行（重试、接管后
+// 立即重领、stale 复位重领），先退出者不得把仍在运行的执行体一起移出
+// 续期集，否则其心跳/租约停止续期而被饿死（oagentkit/queue#208）。
 func (p *Pool) trackStart(taskID string) {
 	p.inflightMu.Lock()
 	if p.inflight == nil { // 未经 Start 直接驱动 loop 的用法（测试/自实现）兜底
-		p.inflight = make(map[string]struct{})
+		p.inflight = make(map[string]int)
 	}
-	p.inflight[taskID] = struct{}{}
+	p.inflight[taskID]++
 	p.inflightMu.Unlock()
 }
 
-// trackDone 把任务移出续期集（runTask 返回后无条件调用——成功/报错/panic
-// 三种收尾都要移出，否则恢复契约对它不成立）。
+// trackDone 把本执行体移出续期集（runTask 返回后无条件调用——成功/报错/
+// panic 三种收尾都要移出，否则恢复契约对它不成立）：引用计数减到 0 才真正
+// 删除，重叠执行体全部退出后任务才失联复位（oagentkit/queue#208）。
 func (p *Pool) trackDone(taskID string) {
 	p.inflightMu.Lock()
-	delete(p.inflight, taskID)
+	if n := p.inflight[taskID]; n > 1 {
+		p.inflight[taskID] = n - 1
+	} else {
+		delete(p.inflight, taskID)
+	}
 	p.inflightMu.Unlock()
 }
 
