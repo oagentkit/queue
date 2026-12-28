@@ -2,6 +2,19 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.13.8] — 2026-12-28
+
+### 修复(worker)：inflight 续期集改引用计数，重叠执行体先退出不再摘除 taskID (Refs #208)
+
+inflight 由 map[string]struct{} 改为 map[string]int：trackStart 自增，
+trackDone 自减且减到 0 才删除，inflightSnapshot 仍取 keys。同一 taskID
+在进程内重叠执行（重试/接管重领/stale 复位重领）时，先退出者不再把
+仍在运行的执行体移出续期集，避免其心跳与执行租约被饿死。
+回归测试 TestRunTrackedOverlappingSameTaskKeepsHeartbeat：同一 taskID
+启动两次 runTracked，先启动的先返回，断言第二次运行期间
+TouchHeartbeatsFor 仍被调用且包含该 taskID；全部退出后移出续期集。
+旧实现在该用例上判红。
+
 ## [v0.13.7] — 2026-12-28
 
 ### 修复(sqlqueue)：ResetRunningToPending 校验 staleAfter 必须为正
