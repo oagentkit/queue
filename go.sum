@@ -12,8 +12,8 @@ github.com/mattn/go-isatty v0.0.24 h1:tGZZoVgT/KiqK1c8ocVLeDS8BSWMRd47J3Lbz7vsRe
 github.com/mattn/go-isatty v0.0.24/go.mod h1:nMCL3Zebbrt45jsMDgnfIwz6ydEQApk5oEI3HqDio6A=
 github.com/ncruces/go-strftime v1.2.2 h1:EljmgLkZ6IyiDMzRD5fhgaHsXaZyoa7ZTI06o9RXrLI=
 github.com/ncruces/go-strftime v1.2.2/go.mod h1:yVaq7iwCN09vHRrKBrrflXT0M9tTMG2KmZ9Fj7xeG/g=
-github.com/oekit/concurrency v0.55.5 h1:eqPgX7QfdsAATnOgwehxSZblPvhnndlnL09OxRpiQ8w=
-github.com/oekit/concurrency v0.55.5/go.mod h1:x/PLdY5AE/ae/MU0iFuoz00r8tHDibr5wJGel3dVCPU=
+github.com/oekit/concurrency v0.55.6 h1:36E1lg5Fjg2ym3AG9FQDEraZQaxW07VYslTF1y7LZaw=
+github.com/oekit/concurrency v0.55.6/go.mod h1:BrV2Dhp4bPdnkbi3I3omuqNqkZnlOY3IJxKOFg2vhyo=
 github.com/oekit/logx v0.20.0 h1:KiI/3hf4+axw0QT0cft2Surd9vMeuftNk8ZmapnWrLs=
 github.com/oekit/logx v0.20.0/go.mod h1:aIxiaegg9jzyvXhGXNcjq7ljAdVC2ERUCHqGN+thui0=
 github.com/oekit/pkg v0.94.0 h1:zQJI+R3HCRT4RTKSzPDQFbHFd4rGiOzKKjhCiJJqX9Y=
