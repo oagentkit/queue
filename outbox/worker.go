@@ -31,10 +31,14 @@ func newClaimToken() string {
 // 每 kind 一个 sweep goroutine：每轮先跑 stale 兜底回收（崩溃遗留的
 // running 行），再把到期行填满 Concurrency 个槽位逐条认领投递；无到期行
 // 时按 pollInterval 空转。not_before 到点才可见，轮询只是消费节奏。
+//
+// ctx 为 nil 时按 context.Background() 处置（queue#216）——原先
+// context.WithCancel(nil) 直接 panic「cannot create context from nil parent」。
 func (q *Queue) Run(ctx context.Context) {
 	if q == nil {
 		panic("outbox: Run 队列未装配")
 	}
+	ctx = orBackground(ctx)
 	q.muRun.Lock()
 	if len(q.snapshotKinds()) == 0 {
 		q.muRun.Unlock()

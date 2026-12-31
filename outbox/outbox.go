@@ -59,6 +59,16 @@ const claimRetries = 8
 // tableIdentRe 表名安全白名单（防拼接注入，sqllease/sqlqueue 同款）。
 var tableIdentRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
+// orBackground nil ctx 兜底（queue#216）：公开 API 遇 nil ctx 按
+// context.Background() 处置——与矩阵工具调度 Execute/Ordered 同口径。nil ctx
+// 原样透传给 database/sql 会裸 panic（且不在任何可观测通道里）。
+func orBackground(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	return ctx
+}
+
 // ErrUnknownKind 未登记的 kind。Enqueue/Later 对没 Register 过的 kind
 // fail-fast（issue 参考实现同名哨兵）：拼错 kind 字符串静默落库 = 一条
 // 永远无人执行的死行，必须在入口拦下。
@@ -288,8 +298,10 @@ func (q *Queue) Register(spec Spec, h Handler) {
 // （幂等键缺失会让重入变成重复入队，恰好破坏 upsert 的全部意义）→
 // ErrKeyTooLong → payload JSON 编码。payload 经 json.Marshal 落库，handler
 // 收到原始 JSON 字节。
+//
+// ctx 为 nil 时按 context.Background() 处置（queue#216）。
 func (q *Queue) Enqueue(ctx context.Context, kind, key string, payload any) error {
-	return q.enqueue(ctx, kind, key, payload, 0)
+	return q.enqueue(orBackground(ctx), kind, key, payload, 0)
 }
 
 // Later 延迟版 Enqueue：not_before = now + delay，到点前 claim 不可见
@@ -297,11 +309,13 @@ func (q *Queue) Enqueue(ctx context.Context, kind, key string, payload any) erro
 //
 // 推后 ≠ 失败：Later 不动 attempts——它表达的是「这个副作用就该这时执行」，
 // 不是「上次执行失败了」。
+//
+// ctx 为 nil 时按 context.Background() 处置（queue#216）。
 func (q *Queue) Later(ctx context.Context, kind, key string, payload any, delay time.Duration) error {
 	if delay < 0 {
 		delay = 0
 	}
-	return q.enqueue(ctx, kind, key, payload, delay)
+	return q.enqueue(orBackground(ctx), kind, key, payload, delay)
 }
 
 func (q *Queue) enqueue(ctx context.Context, kind, key string, payload any, delay time.Duration) error {
@@ -327,10 +341,11 @@ func (q *Queue) enqueue(ctx context.Context, kind, key string, payload any, dela
 	return q.upsertRow(ctx, kind, key, string(body), delay)
 }
 
-// Health 三态行数（nil 队列返回零值 + error，与 Enqueue 同一道装配检查）。
+// Health 三态行数（nil 队列返回零值 + error，与 Enqueue 同一道装配检查；
+// ctx 为 nil 时按 context.Background() 处置，queue#216）。
 func (q *Queue) Health(ctx context.Context) (Health, error) {
 	if q == nil {
 		return Health{}, errors.New("outbox: 队列未装配")
 	}
-	return q.countByStatus(ctx)
+	return q.countByStatus(orBackground(ctx))
 }

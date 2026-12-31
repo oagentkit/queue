@@ -367,7 +367,10 @@ func (q *Queue) indexDDL() (createIdx, createStale, idxKind, idxStale string) {
 // EXISTS，走 information_schema 判存——queue#87：判存必须带
 // table_schema = DATABASE()，否则同实例任意 schema 的同名表+同名索引会让
 // 本 schema 的索引永不创建且零报错）。
+//
+// ctx 为 nil 时按 context.Background() 处置（queue#216）。
 func (q *Queue) Migrate(ctx context.Context) error {
+	ctx = orBackground(ctx)
 	createIdx, createStale, idxKind, idxStale := q.indexDDL()
 	if _, err := q.db.ExecContext(ctx, q.tableDDL()); err != nil {
 		return err
