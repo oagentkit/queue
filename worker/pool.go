@@ -210,6 +210,8 @@ func (p *Pool) logger() logx.Logger {
 // 卡死，优雅停机永不返回），started 又已置位（再次 Start 只会静默 no-op），
 // 注释承诺的「修好字段还能再次 Start」两条都不成立。
 func (p *Pool) Start(ctx context.Context) {
+	// nil ctx 兜底（queue#224）：必须在置 started 之前归一，否则 panic 后留下坏池。
+	ctx = ctxOrBackground(ctx)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.started {
@@ -434,6 +436,8 @@ var ErrWorkersStuck = errors.New("worker: 硬取消后仍有 worker 未退出")
 // [ErrWorkersStuck] 的 error——泄漏的 goroutine 没有救回来的路径，留痕之外
 // 再把结果交给调用方，让「停机不干净」成为返回值而不是一条日志。
 func (p *Pool) Close(ctx context.Context) error {
+	// nil ctx 兜底（queue#224）：select 会求值 ctx.Done()。
+	ctx = ctxOrBackground(ctx)
 	p.mu.Lock()
 	if !p.started {
 		p.mu.Unlock()
