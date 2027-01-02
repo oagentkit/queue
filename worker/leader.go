@@ -239,6 +239,8 @@ func NewLeaderElector(store LeaseStore, key, holder string, ttl, interval time.D
 // 口径留 Warn 观测面；重启落 Info（restarted），「已重启」与「被忽略」从此
 // 在日志里可区分。
 func (e *LeaderElector) Start(ctx context.Context) {
+	// nil ctx 兜底（queue#224）：竞选 goroutine 的 tick/select 都按 ctx 工作。
+	ctx = ctxOrBackground(ctx)
 	e.mu.Lock()
 	if e.running {
 		e.mu.Unlock()
@@ -344,6 +346,8 @@ func (e *LeaderElector) IsLeader() bool {
 // 选主器永不参选、IsLeader() 恒 false，无日志无错误。这是「误调用一次即静默
 // 砖化」，与 Pool.Close 的「未启动时 no-op，真正的 Close 依然有效」语义相反。
 func (e *LeaderElector) Close(ctx context.Context) error {
+	// nil ctx 兜底（queue#224）：select 会求值 ctx.Done()。
+	ctx = ctxOrBackground(ctx)
 	e.mu.Lock()
 	if !e.everStarted {
 		// 未启动：no-op，不关闭 e.stop（关闭即砖化后续的 Start）
